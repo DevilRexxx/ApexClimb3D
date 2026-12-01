@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import { generateTrack, type TerrainPickup } from './terrainGenerator';
 import { createVehicleVisualRig, type VehicleVisualRig } from './vehicleFactory3D';
+import { createDirtTexture, createSkyTexture, createSurfaceTexture } from './textures';
 import { soundEngine } from '../utils/sound';
 
 export interface ControlState {
@@ -47,6 +48,7 @@ export class GameEngine {
   private rivalCar: PhysicsCar;
   private pickups: Array<{ data: TerrainPickup; mesh: THREE.Object3D }> = [];
   private particles: DustParticle[] = [];
+  private sunMesh: THREE.Group | null = null;
 
   private biome: BiomeSpec;
   private vehicleSpec: VehicleSpec;
@@ -60,7 +62,6 @@ export class GameEngine {
   private rafId = 0;
   private lastTime = 0;
 
-  // Gameplay state
   private fuel = 100;
   private nitro = 100;
   private coinsCollected = 0;
@@ -70,9 +71,7 @@ export class GameEngine {
   private maxDistance = 0;
   private rollCageSavesLeft = 0;
 
-  // Stunt tracking
   private airTime = 0;
-  private airStartAngle = 0;
   private prevAngle = 0;
   private airAccumAngle = 0;
   private wheelieTime = 0;
@@ -109,27 +108,24 @@ export class GameEngine {
     this.onFinish = opts.onFinish;
     this.rollCageSavesLeft = opts.accessories.includes('rollcage') ? 1 : 0;
 
-    // Three.js Renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(this.container.clientWidth || 800, this.container.clientHeight || 500);
-    this.renderer.shadowMap.enabled = false;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    // Scene & Camera
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(this.biome.skyBottom);
-    this.scene.fog = new THREE.Fog(this.biome.fogColor, 38, 125);
+    this.scene.fog = new THREE.Fog(this.biome.fogColor, 48, 140);
 
     const aspect = (this.container.clientWidth || 800) / (this.container.clientHeight || 500);
-    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.5, 220);
-    this.camera.position.set(4, 3.6, 17.5);
+    this.camera = new THREE.PerspectiveCamera(44, aspect, 0.5, 240);
+    const initZoom = aspect < 1 ? 16.5 / Math.max(0.56, aspect * 0.96) : 16.5;
+    this.camera.position.set(1.6, 2.8, initZoom);
 
     this.setupLights();
     this.setupSkyAndBackdrop();
 
-    // Planck.js Physics World
     this.world = new planck.World(new planck.Vec2(0, this.biome.gravity));
 
     const track = generateTrack(this.biome.id, this.finishX);
@@ -137,12 +133,10 @@ export class GameEngine {
     this.buildPickups(track.pickups);
     this.buildFinishArch(track.points);
 
-    // Spawn Player & AI Rival
     this.playerCar = this.spawnCar(0, 1.5, opts.vehicle, opts.paintColor, opts.accessories, false);
-    this.rivalCar = this.spawnCar(-4.5, 1.5, opts.vehicle, '#94a3b8', ['spoiler'], true);
+    this.rivalCar = this.spawnCar(-3.8, 1.5, opts.vehicle, '#64748b', ['spoiler'], true);
     this.prevAngle = this.playerCar.chassis.getAngle();
 
-    // Handle Resize cleanly
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
 
@@ -161,71 +155,94 @@ export class GameEngine {
 
   private setupLights() {
     const hemi = new THREE.HemisphereLight(
-      this.biome.isNight ? 0x818cf8 : 0xffffff,
-      this.biome.isNight ? 0x0f172a : 0x475569,
-      this.biome.isNight ? 0.9 : 1.15
+      this.biome.isNight ? 0xa5b4fc : 0xffffff,
+      this.biome.isNight ? 0x0f172a : 0x334155,
+      this.biome.isNight ? 0.95 : 1.25
     );
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(this.biome.isNight ? 0x67e8f9 : 0xfffbeb, 1.35);
-    sun.position.set(16, 28, 18);
+    const sun = new THREE.DirectionalLight(this.biome.isNight ? 0x67e8f9 : 0xfffbeb, 1.45);
+    sun.position.set(16, 28, 22);
     this.scene.add(sun);
   }
 
+  private createRollingHillsMesh(
+    width: number,
+    baseY: number,
+    z: number,
+    amp1: number,
+    amp2: number,
+    freq1: number,
+    color: string
+  ) {
+    const shape = new THREE.Shape();
+    shape.moveTo(-60, -40);
+    for (let x = -60; x <= width; x += 6) {
+      const y = baseY + Math.sin(x * freq1) * amp1 + Math.cos(x * freq1 * 2.1) * amp2;
+      shape.lineTo(x, y);
+    }
+    shape.lineTo(width, -40);
+    shape.closePath();
+
+    const geo = new THREE.ShapeGeometry(shape);
+    const mat = new THREE.MeshBasicMaterial({ color });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.z = z;
+    this.scene.add(mesh);
+  }
+
   private setupSkyAndBackdrop() {
-    // Gradient sky plane far behind
-    const canvas = document.createElement('canvas');
-    canvas.width = 4;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createLinearGradient(0, 0, 0, 128);
-      grad.addColorStop(0, this.biome.skyTop);
-      grad.addColorStop(1, this.biome.skyBottom);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 4, 128);
-    }
-    const skyTex = new THREE.CanvasTexture(canvas);
-    this.scene.background = skyTex;
+    this.scene.background = createSkyTexture(this.biome);
 
-    // Far & Near parallax hill strips
-    const farMat = new THREE.MeshBasicMaterial({ color: this.biome.hillColorFar });
-    const nearMat = new THREE.MeshBasicMaterial({ color: this.biome.hillColorNear });
+    // Sun or Moon halo that stays in sky relative to camera
+    const celestial = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.CircleGeometry(3.2, 24),
+      new THREE.MeshBasicMaterial({
+        color: this.biome.isNight ? 0xe0f2fe : 0xfef08a,
+      })
+    );
+    const halo = new THREE.Mesh(
+      new THREE.CircleGeometry(5.4, 24),
+      new THREE.MeshBasicMaterial({
+        color: this.biome.isNight ? 0x38bdf8 : 0xfde047,
+        transparent: true,
+        opacity: 0.25,
+      })
+    );
+    halo.position.z = -0.1;
+    celestial.add(core, halo);
+    celestial.position.set(12, 13, -52);
+    this.scene.add(celestial);
+    this.sunMesh = celestial;
 
-    for (let x = -40; x < this.finishX + 180; x += 38) {
-      const hFar = 14 + ((x * 17) % 11);
-      const farHill = new THREE.Mesh(new THREE.ConeGeometry(28, hFar, 4), farMat);
-      farHill.position.set(x, hFar * 0.25 - 6, -34);
-      farHill.rotation.y = Math.PI * 0.25;
-      this.scene.add(farHill);
-
-      const hNear = 9 + ((x * 23) % 7);
-      const nearHill = new THREE.Mesh(new THREE.ConeGeometry(18, hNear, 5), nearMat);
-      nearHill.position.set(x + 14, hNear * 0.2 - 5, -18);
-      this.scene.add(nearHill);
-    }
+    // Smooth Rolling Parallax Hill Ranges (Far + Near)
+    this.createRollingHillsMesh(this.finishX + 200, 3.5, -40, 4.8, 2.2, 0.025, this.biome.hillColorFar);
+    this.createRollingHillsMesh(this.finishX + 200, -0.5, -22, 3.2, 1.4, 0.042, this.biome.hillColorNear);
 
     // Clouds or Stars
     if (this.biome.isNight) {
       const starGeo = new THREE.BufferGeometry();
       const verts: number[] = [];
       for (let i = 0; i < 450; i++) {
-        verts.push(Math.random() * (this.finishX + 120), 6 + Math.random() * 28, -28 - Math.random() * 15);
+        verts.push(Math.random() * (this.finishX + 120), 5 + Math.random() * 28, -32 - Math.random() * 14);
       }
       starGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-      const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.35 }));
-      this.scene.add(stars);
+      this.scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.35 })));
     } else {
-      const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
-      for (let x = 0; x < this.finishX + 100; x += 34) {
+      const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+      for (let x = -10; x < this.finishX + 100; x += 28) {
         const cloud = new THREE.Group();
-        const puff1 = new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 8), cloudMat);
-        const puff2 = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8), cloudMat);
-        puff2.position.set(1.8, -0.3, 0);
-        const puff3 = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), cloudMat);
-        puff3.position.set(-1.6, -0.4, 0);
-        cloud.add(puff1, puff2, puff3);
-        cloud.position.set(x, 12 + ((x * 13) % 6), -22);
+        const p1 = new THREE.Mesh(new THREE.SphereGeometry(1.7, 12, 10), cloudMat);
+        const p2 = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 10), cloudMat);
+        p2.position.set(1.5, -0.25, 0);
+        const p3 = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 10), cloudMat);
+        p3.position.set(-1.4, -0.3, 0);
+        const p4 = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), cloudMat);
+        p4.position.set(0.4, 0.7, 0);
+        cloud.add(p1, p2, p3, p4);
+        cloud.scale.set(1.25, 0.78, 0.7);
+        cloud.position.set(x, 10.5 + ((x * 13) % 5), -24);
         this.scene.add(cloud);
       }
     }
@@ -235,7 +252,6 @@ export class GameEngine {
     points: Array<{ x: number; y: number }>,
     props: Array<{ kind: string; x: number; y: number; scale: number }>
   ) {
-    // Physics chain
     const groundBody = this.world.createBody();
     const vecs = points.map((p) => new planck.Vec2(p.x, p.y));
     groundBody.createFixture(new planck.Chain(vecs, false), {
@@ -243,80 +259,118 @@ export class GameEngine {
       restitution: 0.05,
     });
 
-    // 3D Terrain Dirt Face (Front/Back wall) + Top Surface Ribbon
     const dirtPositions: number[] = [];
+    const dirtUvs: number[] = [];
     const topPositions: number[] = [];
-    const bottomY = -30;
+    const topUvs: number[] = [];
+    const lipPositions: number[] = [];
+    const bottomY = -32;
     const halfDepth = 2.6;
 
     for (let i = 0; i < points.length - 1; i++) {
       const p1 = points[i];
       const p2 = points[i + 1];
 
-      // Front face (z = +halfDepth)
+      // Front textured dirt wall (z = +halfDepth)
       dirtPositions.push(p1.x, p1.y, halfDepth, p1.x, bottomY, halfDepth, p2.x, p2.y, halfDepth);
       dirtPositions.push(p2.x, p2.y, halfDepth, p1.x, bottomY, halfDepth, p2.x, bottomY, halfDepth);
+      const u1 = p1.x * 0.12;
+      const u2 = p2.x * 0.12;
+      const vTop1 = p1.y * 0.12;
+      const vTop2 = p2.y * 0.12;
+      const vBot = bottomY * 0.12;
+      dirtUvs.push(u1, vTop1, u1, vBot, u2, vTop2, u2, vTop2, u1, vBot, u2, vBot);
 
-      // Top surface strip (z = -halfDepth .. +halfDepth)
+      // Grass/snow overhanging lip strip on front edge
+      const lipDepth = 0.42;
+      lipPositions.push(
+        p1.x, p1.y + 0.03, halfDepth + 0.02,
+        p1.x, p1.y - lipDepth, halfDepth + 0.02,
+        p2.x, p2.y + 0.03, halfDepth + 0.02,
+        p2.x, p2.y + 0.03, halfDepth + 0.02,
+        p1.x, p1.y - lipDepth, halfDepth + 0.02,
+        p2.x, p2.y - lipDepth, halfDepth + 0.02
+      );
+
+      // Top road/surface ribbon
       topPositions.push(p1.x, p1.y + 0.02, -halfDepth, p1.x, p1.y + 0.02, halfDepth, p2.x, p2.y + 0.02, halfDepth);
       topPositions.push(p1.x, p1.y + 0.02, -halfDepth, p2.x, p2.y + 0.02, halfDepth, p2.x, p2.y + 0.02, -halfDepth);
+      topUvs.push(u1, 0, u1, 1, u2, 1, u1, 0, u2, 1, u2, 0);
     }
 
     const dirtGeo = new THREE.BufferGeometry();
     dirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(dirtPositions, 3));
+    dirtGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dirtUvs, 2));
     dirtGeo.computeVertexNormals();
-    const dirtMat = new THREE.MeshStandardMaterial({
-      color: this.biome.dirtColor,
-      roughness: 0.95,
-    });
-    this.scene.add(new THREE.Mesh(dirtGeo, dirtMat));
+    this.scene.add(
+      new THREE.Mesh(
+        dirtGeo,
+        new THREE.MeshStandardMaterial({ map: createDirtTexture(this.biome), roughness: 0.95 })
+      )
+    );
 
     const topGeo = new THREE.BufferGeometry();
     topGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPositions, 3));
+    topGeo.setAttribute('uv', new THREE.Float32BufferAttribute(topUvs, 2));
     topGeo.computeVertexNormals();
-    const topMat = new THREE.MeshStandardMaterial({
-      color: this.biome.surfaceColor,
-      roughness: 0.75,
-      emissive: this.biome.isNight ? new THREE.Color(this.biome.surfaceColor) : new THREE.Color(0x000000),
-      emissiveIntensity: this.biome.isNight ? 0.35 : 0,
-    });
-    this.scene.add(new THREE.Mesh(topGeo, topMat));
+    const surfaceTex = createSurfaceTexture(this.biome);
+    this.scene.add(
+      new THREE.Mesh(
+        topGeo,
+        new THREE.MeshStandardMaterial({
+          map: surfaceTex,
+          roughness: 0.78,
+        })
+      )
+    );
 
-    // Distance markers every 100m
+    const lipGeo = new THREE.BufferGeometry();
+    lipGeo.setAttribute('position', new THREE.Float32BufferAttribute(lipPositions, 3));
+    lipGeo.computeVertexNormals();
+    this.scene.add(
+      new THREE.Mesh(
+        lipGeo,
+        new THREE.MeshStandardMaterial({ color: this.biome.surfaceColor, roughness: 0.7 })
+      )
+    );
+
+    // Distance signposts every 100m
     for (let m = 100; m < this.finishX; m += 100) {
       const pt = points.find((p) => p.x >= m);
       if (!pt) continue;
       const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 2.2, 0.18),
+        new THREE.BoxGeometry(0.16, 2.2, 0.16),
         new THREE.MeshStandardMaterial({ color: 0xf8fafc })
       );
       post.position.set(pt.x, pt.y + 1.1, -2.2);
       const board = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.55, 0.2),
+        new THREE.BoxGeometry(1.15, 0.55, 0.2),
         new THREE.MeshStandardMaterial({ color: this.biome.accentColor })
       );
       board.position.set(pt.x, pt.y + 2.0, -2.1);
       this.scene.add(post, board);
     }
 
-    // 3D Props along background edge of track
+    // 3D Environmental Props
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.9 });
     const leafMat = new THREE.MeshStandardMaterial({
-      color: this.biome.id === 'arctic' ? 0xcbd5e1 : 0x2f855a,
+      color: this.biome.id === 'arctic' ? 0xdbeafe : 0x2f855a,
       roughness: 0.8,
     });
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 });
     const cactusMat = new THREE.MeshStandardMaterial({ color: 0x38a169, roughness: 0.8 });
 
     for (const pr of props) {
-      const z = -2.9 - (pr.scale * 1.4);
+      const z = -2.9 - pr.scale * 1.4;
       if (pr.kind === 'tree') {
         const g = new THREE.Group();
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.4, 7), trunkMat);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.4, 8), trunkMat);
         trunk.position.y = 0.7;
-        const crown = new THREE.Mesh(new THREE.ConeGeometry(1.05, 2.5, 7), leafMat);
-        crown.position.y = 2.3;
-        g.add(trunk, crown);
+        const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.9, 8), leafMat);
+        c1.position.y = 2.0;
+        const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.5, 8), leafMat);
+        c2.position.y = 2.9;
+        g.add(trunk, c1, c2);
         g.position.set(pr.x, pr.y, z);
         g.scale.setScalar(pr.scale);
         this.scene.add(g);
@@ -355,33 +409,33 @@ export class GameEngine {
   }
 
   private buildPickups(pickups: TerrainPickup[]) {
-    const coinGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.14, 16);
+    const coinGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.15, 20);
     coinGeo.rotateX(Math.PI / 2);
     const coinMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
-      emissive: 0xca8a04,
+      emissive: 0xd97706,
       emissiveIntensity: 0.45,
-      metalness: 0.6,
-      roughness: 0.25,
+      metalness: 0.65,
+      roughness: 0.2,
     });
 
-    const gemGeo = new THREE.OctahedronGeometry(0.45, 0);
+    const gemGeo = new THREE.OctahedronGeometry(0.46, 0);
     const gemMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
       emissiveIntensity: 0.6,
-      metalness: 0.4,
+      metalness: 0.45,
       roughness: 0.15,
     });
 
-    const fuelBodyGeo = new THREE.BoxGeometry(0.72, 0.86, 0.36);
+    const fuelBodyGeo = new THREE.BoxGeometry(0.76, 0.9, 0.4);
     const fuelMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0x991b1b,
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.4,
       roughness: 0.35,
     });
-    const fuelCapGeo = new THREE.BoxGeometry(0.24, 0.16, 0.2);
+    const fuelCapGeo = new THREE.BoxGeometry(0.24, 0.18, 0.22);
     const fuelCapMat = new THREE.MeshStandardMaterial({ color: 0xfacc15 });
 
     for (const p of pickups) {
@@ -394,7 +448,7 @@ export class GameEngine {
         const g = new THREE.Group();
         const box = new THREE.Mesh(fuelBodyGeo, fuelMat);
         const cap = new THREE.Mesh(fuelCapGeo, fuelCapMat);
-        cap.position.set(0.18, 0.5, 0);
+        cap.position.set(0.2, 0.52, 0);
         g.add(box, cap);
         mesh = g;
       }
@@ -408,17 +462,26 @@ export class GameEngine {
     const pt = points.find((p) => p.x >= this.finishX) || points[points.length - 1];
     const arch = new THREE.Group();
     const poleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-    const bannerMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xca8a04,
-      emissiveIntensity: 0.35,
-    });
+
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 32;
+    const ctx = c.getContext('2d')!;
+    for (let x = 0; x < 8; x++) {
+      for (let y = 0; y < 2; y++) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? '#0f172a' : '#f8fafc';
+        ctx.fillRect(x * 16, y * 16, 16, 16);
+      }
+    }
+    const checkerTex = new THREE.CanvasTexture(c);
+    checkerTex.colorSpace = THREE.SRGBColorSpace;
+    const bannerMat = new THREE.MeshStandardMaterial({ map: checkerTex });
 
     const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 5.5, 10), poleMat);
     p1.position.set(0, 2.75, -2.1);
     const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 5.5, 10), poleMat);
     p2.position.set(0, 2.75, 2.1);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.95, 4.6), bannerMat);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.0, 4.6), bannerMat);
     top.position.set(0, 5.2, 0);
 
     arch.add(p1, p2, top);
@@ -434,7 +497,6 @@ export class GameEngine {
     accessories: AccessoryId[],
     isRival: boolean
   ): PhysicsCar {
-    // Filter groupIndex negative so player and rival don't collide with each other!
     const groupIndex = isRival ? -2 : -1;
 
     const chassis = this.world.createDynamicBody({
@@ -505,12 +567,14 @@ export class GameEngine {
     ) as planck.WheelJoint;
 
     const rig = createVehicleVisualRig(spec, paintColor, accessories, isRival);
-    if (isRival) {
-      rig.chassisGroup.position.z = -1.1;
-      rig.frontWheel.position.z = -1.1;
-      rig.rearWheel.position.z = -1.1;
-    }
-    this.scene.add(rig.chassisGroup, rig.frontWheel, rig.rearWheel);
+    const zOffset = isRival ? -1.15 : 0;
+    rig.chassisGroup.position.z = zOffset;
+    rig.frontWheel.position.z = zOffset;
+    rig.rearWheel.position.z = zOffset;
+    rig.frontStrut.position.z = zOffset + 0.36;
+    rig.rearStrut.position.z = zOffset + 0.36;
+
+    this.scene.add(rig.chassisGroup, rig.frontWheel, rig.rearWheel, rig.frontStrut, rig.rearStrut);
 
     return { chassis, frontWheel, rearWheel, frontJoint, rearJoint, rig };
   }
@@ -547,7 +611,7 @@ export class GameEngine {
       opacity: 0.65,
     });
     const mesh = new THREE.Mesh(this.particleGeo, mat);
-    mesh.position.set(x, y, 0.2);
+    mesh.position.set(x, y, 0.25);
     this.scene.add(mesh);
     this.particles.push({
       mesh,
@@ -569,9 +633,7 @@ export class GameEngine {
     for (let ce = car.chassis.getContactList(); ce; ce = ce.next) {
       if (ce.contact.isTouching()) {
         const angle = Math.abs(Math.atan2(Math.sin(car.chassis.getAngle()), Math.cos(car.chassis.getAngle())));
-        if (angle > 2.05) {
-          return true;
-        }
+        if (angle > 2.05) return true;
       }
     }
     return false;
@@ -587,7 +649,7 @@ export class GameEngine {
     }
 
     this.updateParticles(dt);
-    this.syncVisuals(dt);
+    this.syncVisuals(dt, now);
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -601,7 +663,6 @@ export class GameEngine {
     const motorTorque = this.vehicleSpec.baseTorque * engineBoost;
     const nitroActive = this.controls.nitro && this.nitro > 1 && this.fuel > 0;
 
-    // Player Wheel Motor & Air Rotation
     const rearGrounded = this.isWheelGrounded(this.playerCar.rearWheel);
     const frontGrounded = this.isWheelGrounded(this.playerCar.frontWheel);
     const grounded = rearGrounded || frontGrounded;
@@ -627,17 +688,15 @@ export class GameEngine {
       this.playerCar.frontJoint.enableMotor(false);
     }
 
-    // Air pitch control (classic Hill Climb feel!)
     if (!grounded) {
       const airTorque = this.vehicleSpec.baseAirTorque * (this.accessories.includes('spoiler') ? 1.1 : 1.0);
       if (this.controls.brake) {
-        this.playerCar.chassis.applyTorque(airTorque, true); // tilt nose up / backflip
+        this.playerCar.chassis.applyTorque(airTorque, true);
       } else if (this.controls.gas) {
-        this.playerCar.chassis.applyTorque(-airTorque, true); // tilt nose down / frontflip
+        this.playerCar.chassis.applyTorque(-airTorque, true);
       }
     }
 
-    // Nitro boost thrust
     if (nitroActive) {
       const ang = this.playerCar.chassis.getAngle();
       const forceMag = 46 * nitroThrust;
@@ -657,38 +716,30 @@ export class GameEngine {
       }
     }
 
-    // Fuel drain
     const tankEfficiency = 1 + (nitroLevel - 1) * 0.14;
-    const drainRate = (this.controls.gas ? 3.5 : 1.4) / tankEfficiency;
+    const drainRate = (this.controls.gas ? 3.4 : 1.35) / tankEfficiency;
     this.fuel = Math.max(0, this.fuel - dt * drainRate);
 
-    // AI Rival controller (adaptive rubber-banding so race stays exciting!)
     this.stepRivalAI();
-
-    // Step Box2D physics
     this.world.step(dt, 8, 4);
 
-    // Player position & telemetry
     const pos = this.playerCar.chassis.getPosition();
     const vel = this.playerCar.chassis.getLinearVelocity();
     const speedMs = Math.hypot(vel.x, vel.y);
     const speedKmh = Math.round(speedMs * 3.6);
     this.maxDistance = Math.max(this.maxDistance, Math.max(0, pos.x));
 
-    // Wheel dust particles
     if (rearGrounded && speedMs > 3.5 && Math.random() < 0.45) {
       const rw = this.playerCar.rearWheel.getPosition();
       this.spawnDust(rw.x, rw.y - this.vehicleSpec.wheelRadius * 0.8, this.biome.surfaceColor, -vel.x * 0.2);
     }
 
-    // Stunt detection
     const curAngle = this.playerCar.chassis.getAngle();
     const deltaAngle = curAngle - this.prevAngle;
     this.prevAngle = curAngle;
 
     if (!grounded) {
       if (this.airTime === 0) {
-        this.airStartAngle = curAngle;
         this.airAccumAngle = 0;
       }
       this.airTime += dt;
@@ -705,10 +756,8 @@ export class GameEngine {
       }
       this.airTime = 0;
       this.airAccumAngle = 0;
-      void this.airStartAngle;
     }
 
-    // Wheelie tracking
     if (rearGrounded && !frontGrounded && speedMs > 4) {
       this.wheelieTime += dt;
       if (this.wheelieTime >= 1.4) {
@@ -719,12 +768,11 @@ export class GameEngine {
       this.wheelieTime = 0;
     }
 
-    // Collect Pickups
     for (const item of this.pickups) {
       if (item.data.collected) continue;
       const dx = item.data.x - pos.x;
       const dy = item.data.y - pos.y;
-      if (dx * dx + dy * dy < 3.4) {
+      if (dx * dx + dy * dy < 3.5) {
         item.data.collected = true;
         item.mesh.visible = false;
         if (item.data.kind === 'coin') {
@@ -738,7 +786,7 @@ export class GameEngine {
           soundEngine.playFuel();
           this.onStunt({
             id: `fuel-${Date.now()}`,
-            label: 'FUEL REFILLED!',
+            label: 'FUEL +45%',
             points: 0,
             color: '#4ade80',
           });
@@ -746,11 +794,9 @@ export class GameEngine {
       }
     }
 
-    // Update sound engine
-    const rpmRatio = Math.min(1.2, speedMs / 24 + (this.controls.gas ? 0.25 : 0));
+    const rpmRatio = Math.min(1.2, speedMs / 24 + (this.controls.gas ? 0.28 : 0));
     soundEngine.updateEngine(rpmRatio, this.controls.gas, nitroActive);
 
-    // Check Finish Arch
     if (pos.x >= this.finishX) {
       const rivalPos = this.rivalCar.chassis.getPosition();
       const wonCup = pos.x >= rivalPos.x;
@@ -758,16 +804,11 @@ export class GameEngine {
       return;
     }
 
-    // Check Rollover Crash
     if (this.isChassisRoofTouchingGround(this.playerCar)) {
       if (this.rollCageSavesLeft > 0) {
         this.rollCageSavesLeft -= 1;
-        this.playerCar.chassis.applyLinearImpulse(new planck.Vec2(0, 28), this.playerCar.chassis.getWorldCenter(), true);
         this.playerCar.chassis.setAngularVelocity(0);
-        this.playerCar.chassis.setTransform(
-          new planck.Vec2(pos.x, pos.y + 1.4),
-          0
-        );
+        this.playerCar.chassis.setTransform(new planck.Vec2(pos.x, pos.y + 1.5), 0);
         this.cameraShake = 0.35;
         this.onStunt({
           id: `cage-${Date.now()}`,
@@ -782,7 +823,6 @@ export class GameEngine {
       }
     }
 
-    // Check Out of Fuel (only after car coasts nearly to a stop)
     if (this.fuel <= 0 && speedMs < 0.7) {
       this.endRace('out_of_fuel', false);
       return;
@@ -820,7 +860,6 @@ export class GameEngine {
     this.rivalCar.rearJoint.setMotorSpeed(-baseSpeed * rubberBand);
     this.rivalCar.frontJoint.setMotorSpeed(-baseSpeed * rubberBand);
 
-    // Keep rival upright in air
     const rAngle = Math.atan2(Math.sin(this.rivalCar.chassis.getAngle()), Math.cos(this.rivalCar.chassis.getAngle()));
     this.rivalCar.chassis.applyTorque(-rAngle * 14, true);
   }
@@ -843,8 +882,33 @@ export class GameEngine {
     }
   }
 
-  private syncVisuals(dt: number) {
-    const syncCar = (car: PhysicsCar) => {
+  private syncStrut(
+    strut: THREE.Mesh,
+    chassis: planck.Body,
+    mountLocal: THREE.Vector3,
+    wheel: planck.Body,
+    zOffset: number
+  ) {
+    const cPos = chassis.getPosition();
+    const ang = chassis.getAngle();
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+
+    const mx = cPos.x + mountLocal.x * cos - mountLocal.y * sin;
+    const my = cPos.y + mountLocal.x * sin + mountLocal.y * cos;
+    const wPos = wheel.getPosition();
+
+    const dx = wPos.x - mx;
+    const dy = wPos.y - my;
+    const len = Math.max(0.15, Math.hypot(dx, dy));
+
+    strut.position.set((mx + wPos.x) * 0.5, (my + wPos.y) * 0.5, zOffset);
+    strut.scale.set(1, len, 1);
+    strut.rotation.z = Math.atan2(dy, dx) - Math.PI / 2;
+  }
+
+  private syncVisuals(dt: number, now: number) {
+    const syncCar = (car: PhysicsCar, zOffset: number) => {
       const cPos = car.chassis.getPosition();
       const cAng = car.chassis.getAngle();
       car.rig.chassisGroup.position.x = cPos.x;
@@ -861,29 +925,38 @@ export class GameEngine {
       car.rig.rearWheel.position.y = rwPos.y;
       car.rig.rearWheel.rotation.z = car.rearWheel.getAngle();
 
-      // Driver head bob with vertical velocity
+      this.syncStrut(car.rig.frontStrut, car.chassis, car.rig.frontMountLocal, car.frontWheel, zOffset + 0.36);
+      this.syncStrut(car.rig.rearStrut, car.chassis, car.rig.rearMountLocal, car.rearWheel, zOffset + 0.36);
+
       const vel = car.chassis.getLinearVelocity();
-      car.rig.driverHead.rotation.z = Math.max(-0.45, Math.min(0.45, -vel.x * 0.014 + vel.y * 0.018));
+      car.rig.driverHead.rotation.z = Math.max(-0.42, Math.min(0.42, -vel.x * 0.014 + vel.y * 0.018));
     };
 
-    syncCar(this.playerCar);
-    syncCar(this.rivalCar);
+    syncCar(this.playerCar, 0);
+    syncCar(this.rivalCar, -1.15);
 
-    // Rotate pickups smoothly
     for (const item of this.pickups) {
       if (!item.data.collected) {
-        item.mesh.rotation.y += dt * 2.4;
+        item.mesh.rotation.y += dt * 2.6;
+        item.mesh.position.y = item.data.y + Math.sin(now * 0.004 + item.data.x) * 0.14;
       }
     }
 
-    // Smooth camera tracking with speed look-ahead
+    // Aspect-aware camera so portrait phones NEVER clip the car on the left!
     const pPos = this.playerCar.chassis.getPosition();
     const pVel = this.playerCar.chassis.getLinearVelocity();
     const speed = Math.hypot(pVel.x, pVel.y);
+    const aspect = this.camera.aspect || 1;
+    const isPortrait = aspect < 1.05;
 
-    const targetX = pPos.x + Math.min(5.5, Math.max(2.2, pVel.x * 0.25));
-    const targetY = pPos.y + 2.6 + Math.min(2.5, speed * 0.08);
-    const targetZ = 16.5 + Math.min(5.0, speed * 0.16);
+    const baseZ = isPortrait ? 16.5 / Math.max(0.56, aspect * 0.96) : 16.5;
+    const lookAhead = isPortrait
+      ? 1.3 + Math.min(2.6, Math.max(0, pVel.x) * 0.12)
+      : 3.2 + Math.min(4.0, Math.max(0, pVel.x) * 0.2);
+
+    const targetX = pPos.x + lookAhead;
+    const targetY = pPos.y + (isPortrait ? 2.2 : 2.5) + Math.min(2.2, speed * 0.07);
+    const targetZ = baseZ + Math.min(4.8, speed * 0.14);
 
     let shakeX = 0;
     let shakeY = 0;
@@ -896,18 +969,20 @@ export class GameEngine {
     this.camera.position.x += (targetX - this.camera.position.x) * Math.min(1, dt * 6.5) + shakeX;
     this.camera.position.y += (targetY - this.camera.position.y) * Math.min(1, dt * 5.0) + shakeY;
     this.camera.position.z += (targetZ - this.camera.position.z) * Math.min(1, dt * 3.5);
-    this.camera.lookAt(this.camera.position.x + 1.2, this.camera.position.y - 1.1, 0);
+    this.camera.lookAt(this.camera.position.x + (isPortrait ? 0.35 : 0.9), this.camera.position.y - 0.85, 0);
+
+    if (this.sunMesh) {
+      this.sunMesh.position.x = this.camera.position.x + (isPortrait ? 4 : 12);
+      this.sunMesh.position.y = this.camera.position.y + (isPortrait ? 11 : 9);
+    }
   }
 
   private endRace(reason: RaceSummary['reason'], wonCup: boolean) {
     this.ended = true;
     soundEngine.stopEngine();
 
-    if (reason === 'finished') {
-      soundEngine.playWin();
-    } else {
-      soundEngine.playCrash();
-    }
+    if (reason === 'finished') soundEngine.playWin();
+    else soundEngine.playCrash();
 
     const cupBonus = wonCup ? 450 : reason === 'finished' ? 200 : 0;
     const distanceBonus = Math.round(this.maxDistance * 0.4);

@@ -27,41 +27,48 @@ export function GaragePreview3D({ vehicle, paintColor, accessories }: GaragePrev
         '<div style="height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:13px;">3D Preview ready on Race</div>';
       return;
     }
+
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.innerHTML = '';
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 50);
-    camera.position.set(3.2, 2.0, 5.4);
-    camera.lookAt(0, 0.35, 0);
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 50);
+    camera.position.set(2.8, 1.45, 5.2);
+    camera.lookAt(0, 0.1, 0);
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.3));
-    const dir = new THREE.DirectionalLight(0xfffbeb, 1.4);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.45));
+    const dir = new THREE.DirectionalLight(0xfffbeb, 1.5);
     dir.position.set(5, 8, 6);
     scene.add(dir);
 
-    // Turntable platform
     const turntable = new THREE.Group();
+    const floorY = -vehicle.wheelOffsetY - vehicle.wheelRadius;
     const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.5, 2.7, 0.22, 32),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+      new THREE.CylinderGeometry(2.35, 2.55, 0.18, 36),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35 })
     );
-    pad.position.y = -vehicle.wheelOffsetY - vehicle.wheelRadius - 0.12;
+    pad.position.y = floorY - 0.1;
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(2.52, 0.045, 8, 48),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      new THREE.TorusGeometry(2.36, 0.045, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15 })
     );
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = pad.position.y + 0.11;
+    ring.position.y = pad.position.y + 0.09;
     turntable.add(pad, ring);
 
     const rig = createVehicleVisualRig(vehicle, paintColor, accessories, false);
     const halfWB = vehicle.wheelBase * 0.5;
     rig.frontWheel.position.set(halfWB, -vehicle.wheelOffsetY, 0);
     rig.rearWheel.position.set(-halfWB, -vehicle.wheelOffsetY, 0);
-    turntable.add(rig.chassisGroup, rig.frontWheel, rig.rearWheel);
+    rig.frontStrut.position.set(halfWB, -vehicle.wheelOffsetY * 0.5, 0.36);
+    rig.frontStrut.scale.set(1, vehicle.wheelOffsetY, 1);
+    rig.rearStrut.position.set(-halfWB, -vehicle.wheelOffsetY * 0.5, 0.36);
+    rig.rearStrut.scale.set(1, vehicle.wheelOffsetY, 1);
+
+    turntable.add(rig.chassisGroup, rig.frontWheel, rig.rearWheel, rig.frontStrut, rig.rearStrut);
     scene.add(turntable);
 
     const ro = new ResizeObserver(() => {
@@ -76,7 +83,8 @@ export function GaragePreview3D({ vehicle, paintColor, accessories }: GaragePrev
     let raf = 0;
     const animate = (t: number) => {
       raf = requestAnimationFrame(animate);
-      turntable.rotation.y = t * 0.00055;
+      // Gentle showcase sweep between hero 3/4 side-front angles (never backward!)
+      turntable.rotation.y = Math.sin(t * 0.00075) * 0.55 - 0.25;
       renderer.render(scene, camera);
     };
     raf = requestAnimationFrame(animate);

@@ -64,20 +64,20 @@ export function GarageScreen({
     <div className="garage-shell">
       <header className="garage-topbar">
         <div className="brand-block">
-          <div className="brand-badge">3D</div>
+          <div className="brand-badge">HCR</div>
           <div>
             <h1>APEX CLIMB 3D</h1>
-            <span>Cup Rally Edition</span>
+            <span>Hill Cup Championship</span>
           </div>
         </div>
 
         <div className="currency-bar">
           <div className="curr-pill coin-pill">
-            <Coins size={16} />
+            <Coins size={15} />
             <span>{save.coins.toLocaleString()}</span>
           </div>
           <div className="curr-pill gem-pill">
-            <Gem size={15} />
+            <Gem size={14} />
             <span>{save.gems}</span>
           </div>
           <button
@@ -86,13 +86,18 @@ export function GarageScreen({
             onClick={onToggleMute}
             title={save.muted ? 'Unmute Sound' : 'Mute Sound'}
           >
-            {save.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+            {save.muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
           </button>
         </div>
       </header>
 
       <main className="garage-main">
-        <section className="stage-panel">
+        <section
+          className="stage-panel"
+          style={{
+            background: `linear-gradient(180deg, ${activeBiome.skyTop}88 0%, ${activeBiome.skyBottom}33 55%, rgba(15,23,42,0.95) 100%)`,
+          }}
+        >
           <div className="stage-header-info">
             <div>
               <h2>{activeVehicle.name}</h2>
@@ -117,15 +122,15 @@ export function GarageScreen({
 
           <div className="stage-cta-row">
             <div className="stat-badges">
-              <span>ENG Lv.{activeUpgrades.engine}</span>
-              <span>SUSP Lv.{activeUpgrades.suspension}</span>
-              <span>TIRE Lv.{activeUpgrades.tires}</span>
-              <span>NITRO Lv.{activeUpgrades.nitro}</span>
+              <span>ENG {activeUpgrades.engine}/5</span>
+              <span>SUSP {activeUpgrades.suspension}/5</span>
+              <span>TIRE {activeUpgrades.tires}/5</span>
+              <span>NITRO {activeUpgrades.nitro}/5</span>
             </div>
 
             <button type="button" className="race-start-btn" onClick={onStartRace}>
               <Play size={20} fill="currentColor" />
-              <span>RACE CUP ({activeBiome.raceLength}m)</span>
+              <span>START RACE • {activeBiome.raceLength}M</span>
             </button>
           </div>
         </section>
@@ -137,7 +142,7 @@ export function GarageScreen({
               className={tab === 'vehicles' ? 'active' : ''}
               onClick={() => setTab('vehicles')}
             >
-              <Gauge size={16} />
+              <Gauge size={15} />
               <span>Vehicles</span>
             </button>
             <button
@@ -145,24 +150,24 @@ export function GarageScreen({
               className={tab === 'tune' ? 'active' : ''}
               onClick={() => setTab('tune')}
             >
-              <Wrench size={16} />
-              <span>Upgrade</span>
+              <Wrench size={15} />
+              <span>Tune</span>
             </button>
             <button
               type="button"
               className={tab === 'parts' ? 'active' : ''}
               onClick={() => setTab('parts')}
             >
-              <Sparkles size={16} />
-              <span>Parts & Paint</span>
+              <Sparkles size={15} />
+              <span>Parts</span>
             </button>
             <button
               type="button"
               className={tab === 'tracks' ? 'active' : ''}
               onClick={() => setTab('tracks')}
             >
-              <MapPin size={16} />
-              <span>Tracks</span>
+              <MapPin size={15} />
+              <span>Cups</span>
             </button>
           </nav>
 
@@ -173,6 +178,8 @@ export function GarageScreen({
                   const unlocked = save.unlockedVehicles.includes(v.id);
                   const selected = save.selectedVehicle === v.id;
                   const canAfford = save.coins >= v.unlockCoins;
+                  const spdPct = Math.round((v.baseMaxSpeed / 40) * 100);
+                  const trqPct = Math.round((v.baseTorque / 52) * 100);
                   return (
                     <div key={v.id} className={`item-card ${selected ? 'selected' : ''}`}>
                       <div className="card-top">
@@ -186,6 +193,17 @@ export function GarageScreen({
                         />
                       </div>
 
+                      <div className="mini-stat-bars">
+                        <div>
+                          <span>Speed</span>
+                          <div><i style={{ width: `${spdPct}%` }} /></div>
+                        </div>
+                        <div>
+                          <span>Torque</span>
+                          <div><i style={{ width: `${trqPct}%` }} /></div>
+                        </div>
+                      </div>
+
                       <div className="card-footer">
                         {unlocked ? (
                           <button
@@ -195,10 +213,10 @@ export function GarageScreen({
                           >
                             {selected ? (
                               <>
-                                <Check size={14} /> Selected
+                                <Check size={14} /> EQUIPPED
                               </>
                             ) : (
-                              'Select'
+                              'DRIVE THIS'
                             )}
                           </button>
                         ) : (
@@ -209,7 +227,7 @@ export function GarageScreen({
                             onClick={() => onUnlockVehicle(v.id)}
                           >
                             <Lock size={14} />
-                            <span>{v.unlockCoins.toLocaleString()} Coins</span>
+                            <span>UNLOCK • {v.unlockCoins.toLocaleString()}</span>
                           </button>
                         )}
                       </div>
@@ -249,7 +267,7 @@ export function GarageScreen({
                           className={`card-btn ${maxed ? 'maxed-btn' : 'buy-btn'}`}
                           onClick={() => onUpgrade(key)}
                         >
-                          {maxed ? 'MAX LEVEL' : `Upgrade • ${cost} Coins`}
+                          {maxed ? 'MAXED OUT' : `UPGRADE • ${cost} COINS`}
                         </button>
                       </div>
                     </div>
@@ -263,7 +281,7 @@ export function GarageScreen({
                 <div className="paint-box">
                   <div className="paint-label">
                     <Paintbrush size={15} />
-                    <span>Body Paint Color</span>
+                    <span>Body Paint</span>
                   </div>
                   <div className="swatch-row">
                     {PAINT_SWATCHES.map((hex) => (
@@ -304,9 +322,9 @@ export function GarageScreen({
                           >
                             {owned
                               ? equipped
-                                ? 'Equipped (Tap to Remove)'
-                                : 'Equip Part'
-                              : `Buy • ${acc.costCoins} Coins`}
+                                ? 'EQUIPPED (TAP TO REMOVE)'
+                                : 'EQUIP ACCESSORY'
+                              : `BUY • ${acc.costCoins} COINS`}
                           </button>
                         </div>
                       </div>
@@ -323,7 +341,13 @@ export function GarageScreen({
                   const selected = save.selectedBiome === b.id;
                   const canAfford = save.coins >= b.unlockCoins;
                   return (
-                    <div key={b.id} className={`item-card ${selected ? 'selected' : ''}`}>
+                    <div
+                      key={b.id}
+                      className={`item-card ${selected ? 'selected' : ''}`}
+                      style={{
+                        background: `linear-gradient(135deg, ${b.skyTop}55, rgba(30,41,59,0.92))`,
+                      }}
+                    >
                       <div className="card-top">
                         <div>
                           <h3>{b.name}</h3>
@@ -332,9 +356,9 @@ export function GarageScreen({
                         <span className="veh-dot" style={{ background: b.accentColor }} />
                       </div>
                       <div className="track-meta-row">
-                        <span>Goal: {b.raceLength}m</span>
+                        <span>Cup: {b.raceLength}m</span>
                         <span>Best: {save.bestDistances[b.id] || 0}m</span>
-                        <span>Cups: {save.cupWins[b.id] || 0}</span>
+                        <span>Wins: {save.cupWins[b.id] || 0}</span>
                       </div>
                       <div className="card-footer">
                         {unlocked ? (
@@ -343,7 +367,7 @@ export function GarageScreen({
                             className={`card-btn ${selected ? 'active-btn' : ''}`}
                             onClick={() => onSelectBiome(b.id)}
                           >
-                            {selected ? 'Active Track' : 'Select Track'}
+                            {selected ? 'SELECTED CUP' : 'SELECT CUP'}
                           </button>
                         ) : (
                           <button
@@ -353,7 +377,7 @@ export function GarageScreen({
                             onClick={() => onUnlockBiome(b.id)}
                           >
                             <Lock size={14} />
-                            <span>Unlock • {b.unlockCoins} Coins</span>
+                            <span>UNLOCK • {b.unlockCoins} COINS</span>
                           </button>
                         )}
                       </div>

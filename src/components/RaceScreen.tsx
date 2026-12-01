@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Coins,
+  Flag,
   Flame,
   Fuel,
   Gem,
@@ -12,7 +13,15 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { BiomeSpec, HudSnapshot, RaceSummary, StuntEvent, VehicleSpec, VehicleUpgradeLevels, AccessoryId } from '../types';
+import type {
+  AccessoryId,
+  BiomeSpec,
+  HudSnapshot,
+  RaceSummary,
+  StuntEvent,
+  VehicleSpec,
+  VehicleUpgradeLevels,
+} from '../types';
 import { GameEngine } from '../game/GameEngine';
 
 interface RaceScreenProps {
@@ -26,6 +35,38 @@ interface RaceScreenProps {
   onToggleMute: () => void;
   onRaceFinished: (summary: RaceSummary) => void;
   onExitToGarage: () => void;
+}
+
+function DialGauge({
+  label,
+  ratio,
+  color,
+}: {
+  label: string;
+  ratio: number;
+  color: string;
+}) {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const angleDeg = -120 + clamped * 240;
+  return (
+    <div className="hcr-dial">
+      <svg viewBox="0 0 80 80" className="dial-svg">
+        <circle cx="40" cy="40" r="34" fill="#0f172a" stroke="#475569" strokeWidth="4" />
+        <path
+          d="M 16 56 A 28 28 0 1 1 64 56"
+          fill="none"
+          stroke="rgba(255,255,255,0.14)"
+          strokeWidth="6"
+          strokeLinecap="round"
+        />
+        <g transform={`rotate(${angleDeg} 40 40)`}>
+          <line x1="40" y1="42" x2="40" y2="15" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
+        </g>
+        <circle cx="40" cy="40" r="5" fill="#e2e8f0" />
+      </svg>
+      <span className="dial-label">{label}</span>
+    </div>
+  );
 }
 
 export function RaceScreen({
@@ -100,7 +141,6 @@ export function RaceScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runKey, biome.id, vehicle.id]);
 
-  // Keyboard support
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
@@ -144,38 +184,52 @@ export function RaceScreen({
       <div ref={mountRef} className="race-canvas-host" />
 
       {/* Top HUD */}
-      <div className="hud-top">
-        <div className="hud-left-meters">
-          <div className={`meter-pill ${lowFuel ? 'danger-pulse' : ''}`}>
-            <Fuel size={16} />
-            <div className="meter-track">
-              <div
-                className="meter-fill fuel-fill"
-                style={{ width: `${Math.max(0, Math.min(100, hud.fuel))}%` }}
-              />
+      <div className="hud-top-stack">
+        <div className="hud-top">
+          <div className="hud-left-meters">
+            <div className={`meter-pill ${lowFuel ? 'danger-pulse' : ''}`}>
+              <Fuel size={15} />
+              <div className="meter-track">
+                <div
+                  className="meter-fill fuel-fill"
+                  style={{ width: `${Math.max(0, Math.min(100, hud.fuel))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="hud-currencies">
+              <span className="hud-chip coin">
+                <Coins size={13} /> {hud.coinsCollected}
+              </span>
+              <span className="hud-chip gem">
+                <Gem size={13} /> {hud.gemsCollected}
+              </span>
             </div>
           </div>
 
-          <div className="meter-pill">
-            <Flame size={16} className="nitro-icon" />
-            <div className="meter-track">
-              <div
-                className="meter-fill nitro-fill"
-                style={{ width: `${Math.max(0, Math.min(100, hud.nitro))}%` }}
-              />
+          <div className="hud-top-actions">
+            <div className="speed-badge">
+              <strong>{hud.speedKmh}</strong>
+              <span>KM/H</span>
             </div>
-          </div>
-
-          <div className="hud-currencies">
-            <span className="hud-chip coin">
-              <Coins size={14} /> +{hud.coinsCollected}
-            </span>
-            <span className="hud-chip gem">
-              <Gem size={14} /> +{hud.gemsCollected}
-            </span>
+            <button type="button" className="hud-icon-btn" onClick={onToggleMute}>
+              {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+            </button>
+            <button
+              type="button"
+              className="hud-icon-btn"
+              onClick={() => {
+                const next = !paused;
+                setPaused(next);
+                engineRef.current?.setPaused(next);
+              }}
+            >
+              {paused ? <Play size={17} /> : <Pause size={17} />}
+            </button>
           </div>
         </div>
 
+        {/* Always-Visible Race Distance & Rival Progress */}
         <div className="hud-progress-box">
           <div className="progress-labels">
             <span>{hud.distance}m / {hud.raceLength}m</span>
@@ -184,30 +238,11 @@ export function RaceScreen({
             </span>
           </div>
           <div className="progress-rail">
+            <div className="progress-fill" style={{ width: `${playerPct}%` }} />
             <div className="rival-marker" style={{ left: `${rivalPct}%` }} title="AI Rival" />
             <div className="player-marker" style={{ left: `${playerPct}%` }} title="You" />
+            <Flag size={12} className="finish-flag-icon" />
           </div>
-        </div>
-
-        <div className="hud-top-actions">
-          <div className="speed-badge">
-            <strong>{hud.speedKmh}</strong>
-            <span>KM/H</span>
-          </div>
-          <button type="button" className="hud-icon-btn" onClick={onToggleMute}>
-            {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-          </button>
-          <button
-            type="button"
-            className="hud-icon-btn"
-            onClick={() => {
-              const next = !paused;
-              setPaused(next);
-              engineRef.current?.setPaused(next);
-            }}
-          >
-            {paused ? <Play size={18} /> : <Pause size={18} />}
-          </button>
         </div>
       </div>
 
@@ -221,12 +256,12 @@ export function RaceScreen({
         ))}
       </div>
 
-      {/* Touch & Mouse Pedals */}
+      {/* Bottom Controls: Realistic HCR Pedals + Twin Dials */}
       {!summary && (
         <div className="pedals-overlay">
           <button
             type="button"
-            className="pedal-btn brake-pedal"
+            className="hcr-pedal brake-pedal"
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
               engineRef.current?.setControls({ brake: true });
@@ -234,9 +269,16 @@ export function RaceScreen({
             onPointerUp={() => engineRef.current?.setControls({ brake: false })}
             onPointerCancel={() => engineRef.current?.setControls({ brake: false })}
           >
+            <span className="pedal-tread" />
+            <span className="pedal-tread" />
+            <span className="pedal-tread" />
             <span className="pedal-cap">BRAKE</span>
-            <small>A / ←</small>
           </button>
+
+          <div className="hud-dials-center">
+            <DialGauge label="RPM" ratio={hud.rpmRatio} color="#ef4444" />
+            <DialGauge label="BOOST" ratio={hud.nitro / 100} color="#38bdf8" />
+          </div>
 
           <div className="right-pedals">
             <button
@@ -249,13 +291,13 @@ export function RaceScreen({
               onPointerUp={() => engineRef.current?.setControls({ nitro: false })}
               onPointerCancel={() => engineRef.current?.setControls({ nitro: false })}
             >
-              <Flame size={22} />
+              <Flame size={20} />
               <span>NITRO</span>
             </button>
 
             <button
               type="button"
-              className="pedal-btn gas-pedal"
+              className="hcr-pedal gas-pedal"
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 engineRef.current?.setControls({ gas: true });
@@ -263,8 +305,10 @@ export function RaceScreen({
               onPointerUp={() => engineRef.current?.setControls({ gas: false })}
               onPointerCancel={() => engineRef.current?.setControls({ gas: false })}
             >
+              <span className="pedal-tread" />
+              <span className="pedal-tread" />
+              <span className="pedal-tread" />
               <span className="pedal-cap">GAS</span>
-              <small>D / →</small>
             </button>
           </div>
         </div>
@@ -308,10 +352,14 @@ export function RaceScreen({
       {summary && (
         <div className="race-modal-backdrop">
           <div className="race-modal">
-            <div className={`result-banner ${summary.wonCup ? 'win' : summary.reason === 'finished' ? 'finish' : 'crash'}`}>
+            <div
+              className={`result-banner ${
+                summary.wonCup ? 'win' : summary.reason === 'finished' ? 'finish' : 'crash'
+              }`}
+            >
               {summary.wonCup ? (
                 <>
-                  <Trophy size={26} /> 1ST PLACE CUP VICTORY!
+                  <Trophy size={24} /> 1ST PLACE CUP VICTORY!
                 </>
               ) : summary.reason === 'finished' ? (
                 'FINISH LINE CROSSED (2ND)'
@@ -331,7 +379,9 @@ export function RaceScreen({
               </div>
               <div>
                 <span>Flips / Stunts</span>
-                <strong>{summary.flips} ({summary.stuntScore} pts)</strong>
+                <strong>
+                  {summary.flips} ({summary.stuntScore} pts)
+                </strong>
               </div>
               <div>
                 <span>Coins Earned</span>
