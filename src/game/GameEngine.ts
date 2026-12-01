@@ -11,7 +11,12 @@ import type {
 } from '../types';
 import { generateTrack, type TerrainPickup } from './terrainGenerator';
 import { createVehicleVisualRig, type VehicleVisualRig } from './vehicleFactory3D';
-import { createDirtTexture, createSkyTexture, createSurfaceTexture } from './textures';
+import {
+  createDirtTexture,
+  createSkyTexture,
+  createSunGlowTexture,
+  createSurfaceTexture,
+} from './textures';
 import { soundEngine } from '../utils/sound';
 
 export interface ControlState {
@@ -48,7 +53,7 @@ export class GameEngine {
   private rivalCar: PhysicsCar;
   private pickups: Array<{ data: TerrainPickup; mesh: THREE.Object3D }> = [];
   private particles: DustParticle[] = [];
-  private sunMesh: THREE.Group | null = null;
+  private sunMesh: THREE.Mesh | null = null;
 
   private biome: BiomeSpec;
   private vehicleSpec: VehicleSpec;
@@ -61,6 +66,7 @@ export class GameEngine {
   private ended = false;
   private rafId = 0;
   private lastTime = 0;
+  private raceElapsed = 0;
 
   private fuel = 100;
   private nitro = 100;
@@ -116,12 +122,12 @@ export class GameEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(this.biome.fogColor, 48, 140);
+    this.scene.fog = new THREE.Fog(this.biome.fogColor, 50, 145);
 
     const aspect = (this.container.clientWidth || 800) / (this.container.clientHeight || 500);
     this.camera = new THREE.PerspectiveCamera(44, aspect, 0.5, 240);
     const initZoom = aspect < 1 ? 16.5 / Math.max(0.56, aspect * 0.96) : 16.5;
-    this.camera.position.set(1.6, 2.8, initZoom);
+    this.camera.position.set(1.4, 2.8, initZoom);
 
     this.setupLights();
     this.setupSkyAndBackdrop();
@@ -133,8 +139,8 @@ export class GameEngine {
     this.buildPickups(track.pickups);
     this.buildFinishArch(track.points);
 
-    this.playerCar = this.spawnCar(0, 1.5, opts.vehicle, opts.paintColor, opts.accessories, false);
-    this.rivalCar = this.spawnCar(-3.8, 1.5, opts.vehicle, '#64748b', ['spoiler'], true);
+    this.playerCar = this.spawnCar(0, 1.4, opts.vehicle, opts.paintColor, opts.accessories, false);
+    this.rivalCar = this.spawnCar(-1.6, 1.4, opts.vehicle, '#94a3b8', ['spoiler'], true);
     this.prevAngle = this.playerCar.chassis.getAngle();
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -157,7 +163,7 @@ export class GameEngine {
     const hemi = new THREE.HemisphereLight(
       this.biome.isNight ? 0xa5b4fc : 0xffffff,
       this.biome.isNight ? 0x0f172a : 0x334155,
-      this.biome.isNight ? 0.95 : 1.25
+      this.biome.isNight ? 1.0 : 1.3
     );
     this.scene.add(hemi);
 
@@ -185,8 +191,7 @@ export class GameEngine {
     shape.closePath();
 
     const geo = new THREE.ShapeGeometry(shape);
-    const mat = new THREE.MeshBasicMaterial({ color });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
     mesh.position.z = z;
     this.scene.add(mesh);
   }
@@ -194,33 +199,18 @@ export class GameEngine {
   private setupSkyAndBackdrop() {
     this.scene.background = createSkyTexture(this.biome);
 
-    // Sun or Moon halo that stays in sky relative to camera
-    const celestial = new THREE.Group();
-    const core = new THREE.Mesh(
-      new THREE.CircleGeometry(3.2, 24),
-      new THREE.MeshBasicMaterial({
-        color: this.biome.isNight ? 0xe0f2fe : 0xfef08a,
-      })
+    // Smooth radial-glow Sun / Moon sprite
+    const sunTex = createSunGlowTexture(this.biome.isNight);
+    this.sunMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 14),
+      new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, depthWrite: false })
     );
-    const halo = new THREE.Mesh(
-      new THREE.CircleGeometry(5.4, 24),
-      new THREE.MeshBasicMaterial({
-        color: this.biome.isNight ? 0x38bdf8 : 0xfde047,
-        transparent: true,
-        opacity: 0.25,
-      })
-    );
-    halo.position.z = -0.1;
-    celestial.add(core, halo);
-    celestial.position.set(12, 13, -52);
-    this.scene.add(celestial);
-    this.sunMesh = celestial;
+    this.sunMesh.position.set(10, 12, -52);
+    this.scene.add(this.sunMesh);
 
-    // Smooth Rolling Parallax Hill Ranges (Far + Near)
-    this.createRollingHillsMesh(this.finishX + 200, 3.5, -40, 4.8, 2.2, 0.025, this.biome.hillColorFar);
-    this.createRollingHillsMesh(this.finishX + 200, -0.5, -22, 3.2, 1.4, 0.042, this.biome.hillColorNear);
+    this.createRollingHillsMesh(this.finishX + 200, 3.8, -40, 4.8, 2.2, 0.025, this.biome.hillColorFar);
+    this.createRollingHillsMesh(this.finishX + 200, -0.4, -22, 3.1, 1.4, 0.042, this.biome.hillColorNear);
 
-    // Clouds or Stars
     if (this.biome.isNight) {
       const starGeo = new THREE.BufferGeometry();
       const verts: number[] = [];
@@ -230,7 +220,7 @@ export class GameEngine {
       starGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
       this.scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.35 })));
     } else {
-      const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+      const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
       for (let x = -10; x < this.finishX + 100; x += 28) {
         const cloud = new THREE.Group();
         const p1 = new THREE.Mesh(new THREE.SphereGeometry(1.7, 12, 10), cloudMat);
@@ -271,18 +261,16 @@ export class GameEngine {
       const p1 = points[i];
       const p2 = points[i + 1];
 
-      // Front textured dirt wall (z = +halfDepth)
       dirtPositions.push(p1.x, p1.y, halfDepth, p1.x, bottomY, halfDepth, p2.x, p2.y, halfDepth);
       dirtPositions.push(p2.x, p2.y, halfDepth, p1.x, bottomY, halfDepth, p2.x, bottomY, halfDepth);
-      const u1 = p1.x * 0.12;
-      const u2 = p2.x * 0.12;
-      const vTop1 = p1.y * 0.12;
-      const vTop2 = p2.y * 0.12;
-      const vBot = bottomY * 0.12;
+      const u1 = p1.x * 0.22;
+      const u2 = p2.x * 0.22;
+      const vTop1 = p1.y * 0.22;
+      const vTop2 = p2.y * 0.22;
+      const vBot = bottomY * 0.22;
       dirtUvs.push(u1, vTop1, u1, vBot, u2, vTop2, u2, vTop2, u1, vBot, u2, vBot);
 
-      // Grass/snow overhanging lip strip on front edge
-      const lipDepth = 0.42;
+      const lipDepth = 0.4;
       lipPositions.push(
         p1.x, p1.y + 0.03, halfDepth + 0.02,
         p1.x, p1.y - lipDepth, halfDepth + 0.02,
@@ -292,7 +280,6 @@ export class GameEngine {
         p2.x, p2.y - lipDepth, halfDepth + 0.02
       );
 
-      // Top road/surface ribbon
       topPositions.push(p1.x, p1.y + 0.02, -halfDepth, p1.x, p1.y + 0.02, halfDepth, p2.x, p2.y + 0.02, halfDepth);
       topPositions.push(p1.x, p1.y + 0.02, -halfDepth, p2.x, p2.y + 0.02, halfDepth, p2.x, p2.y + 0.02, -halfDepth);
       topUvs.push(u1, 0, u1, 1, u2, 1, u1, 0, u2, 1, u2, 0);
@@ -313,12 +300,11 @@ export class GameEngine {
     topGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPositions, 3));
     topGeo.setAttribute('uv', new THREE.Float32BufferAttribute(topUvs, 2));
     topGeo.computeVertexNormals();
-    const surfaceTex = createSurfaceTexture(this.biome);
     this.scene.add(
       new THREE.Mesh(
         topGeo,
         new THREE.MeshStandardMaterial({
-          map: surfaceTex,
+          map: createSurfaceTexture(this.biome),
           roughness: 0.78,
         })
       )
@@ -334,21 +320,26 @@ export class GameEngine {
       )
     );
 
-    // Distance signposts every 100m
-    for (let m = 100; m < this.finishX; m += 100) {
+    // Roadside wooden fence posts / distance markers
+    for (let m = 50; m < this.finishX; m += 50) {
       const pt = points.find((p) => p.x >= m);
       if (!pt) continue;
+      const isCentury = m % 100 === 0;
       const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.16, 2.2, 0.16),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc })
+        new THREE.BoxGeometry(0.14, isCentury ? 2.2 : 1.1, 0.14),
+        new THREE.MeshStandardMaterial({ color: isCentury ? 0xf8fafc : 0x78350f })
       );
-      post.position.set(pt.x, pt.y + 1.1, -2.2);
-      const board = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 0.55, 0.2),
-        new THREE.MeshStandardMaterial({ color: this.biome.accentColor })
-      );
-      board.position.set(pt.x, pt.y + 2.0, -2.1);
-      this.scene.add(post, board);
+      post.position.set(pt.x, pt.y + (isCentury ? 1.1 : 0.55), -2.35);
+      this.scene.add(post);
+
+      if (isCentury) {
+        const board = new THREE.Mesh(
+          new THREE.BoxGeometry(1.15, 0.52, 0.18),
+          new THREE.MeshStandardMaterial({ color: this.biome.accentColor })
+        );
+        board.position.set(pt.x, pt.y + 2.0, -2.25);
+        this.scene.add(board);
+      }
     }
 
     // 3D Environmental Props
@@ -361,7 +352,7 @@ export class GameEngine {
     const cactusMat = new THREE.MeshStandardMaterial({ color: 0x38a169, roughness: 0.8 });
 
     for (const pr of props) {
-      const z = -2.9 - pr.scale * 1.4;
+      const z = -3.1 - pr.scale * 1.4;
       if (pr.kind === 'tree') {
         const g = new THREE.Group();
         const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.4, 8), trunkMat);
@@ -501,7 +492,7 @@ export class GameEngine {
 
     const chassis = this.world.createDynamicBody({
       position: new planck.Vec2(x, y),
-      angularDamping: accessories.includes('spoiler') ? 0.55 : 0.3,
+      angularDamping: isRival ? 2.4 : accessories.includes('spoiler') ? 0.55 : 0.3,
     });
     chassis.createFixture(new planck.Box(spec.chassisWidth * 0.5, spec.chassisHeight * 0.5), {
       density: 1.35,
@@ -567,14 +558,20 @@ export class GameEngine {
     ) as planck.WheelJoint;
 
     const rig = createVehicleVisualRig(spec, paintColor, accessories, isRival);
-    const zOffset = isRival ? -1.15 : 0;
+    const zOffset = isRival ? -1.85 : 0;
     rig.chassisGroup.position.z = zOffset;
-    rig.frontWheel.position.z = zOffset;
-    rig.rearWheel.position.z = zOffset;
-    rig.frontStrut.position.z = zOffset + 0.36;
-    rig.rearStrut.position.z = zOffset + 0.36;
+    rig.frontWheelGroup.position.z = zOffset;
+    rig.rearWheelGroup.position.z = zOffset;
+    rig.frontStrut.position.z = zOffset + 0.5;
+    rig.rearStrut.position.z = zOffset + 0.5;
 
-    this.scene.add(rig.chassisGroup, rig.frontWheel, rig.rearWheel, rig.frontStrut, rig.rearStrut);
+    this.scene.add(
+      rig.chassisGroup,
+      rig.frontWheelGroup,
+      rig.rearWheelGroup,
+      rig.frontStrut,
+      rig.rearStrut
+    );
 
     return { chassis, frontWheel, rearWheel, frontJoint, rearJoint, rig };
   }
@@ -611,7 +608,7 @@ export class GameEngine {
       opacity: 0.65,
     });
     const mesh = new THREE.Mesh(this.particleGeo, mat);
-    mesh.position.set(x, y, 0.25);
+    mesh.position.set(x, y, 0.55);
     this.scene.add(mesh);
     this.particles.push({
       mesh,
@@ -654,6 +651,7 @@ export class GameEngine {
   };
 
   private stepSimulation(dt: number) {
+    this.raceElapsed += dt;
     const engineBoost = 1 + (this.upgrades.engine - 1) * 0.16;
     const nitroLevel = this.upgrades.nitro;
     const nitroThrust =
@@ -847,21 +845,33 @@ export class GameEngine {
   }
 
   private stepRivalAI() {
+    // Wait 0.45s for launch settle, then smoothly ramp throttle so rival doesn't wheelie-flip!
+    if (this.raceElapsed < 0.45) {
+      this.rivalCar.rearJoint.enableMotor(false);
+      this.rivalCar.frontJoint.enableMotor(false);
+      return;
+    }
+
+    const ramp = Math.min(1, (this.raceElapsed - 0.45) / 1.4);
     const rPos = this.rivalCar.chassis.getPosition();
     const pPos = this.playerCar.chassis.getPosition();
     const gap = pPos.x - rPos.x;
-    const baseSpeed = (this.vehicleSpec.baseMaxSpeed * 0.88) / this.vehicleSpec.wheelRadius;
-    const rubberBand = Math.max(0.76, Math.min(1.18, 1 + gap * 0.008));
+    const baseSpeed = (this.vehicleSpec.baseMaxSpeed * 0.85) / this.vehicleSpec.wheelRadius;
+    const rubberBand = Math.max(0.76, Math.min(1.16, 1 + gap * 0.008));
 
     this.rivalCar.rearJoint.enableMotor(true);
     this.rivalCar.frontJoint.enableMotor(true);
-    this.rivalCar.rearJoint.setMaxMotorTorque(this.vehicleSpec.baseTorque * 1.05);
-    this.rivalCar.frontJoint.setMaxMotorTorque(this.vehicleSpec.baseTorque * 0.75);
+    this.rivalCar.rearJoint.setMaxMotorTorque(this.vehicleSpec.baseTorque * 0.65 * ramp);
+    this.rivalCar.frontJoint.setMaxMotorTorque(this.vehicleSpec.baseTorque * 0.55 * ramp);
     this.rivalCar.rearJoint.setMotorSpeed(-baseSpeed * rubberBand);
     this.rivalCar.frontJoint.setMotorSpeed(-baseSpeed * rubberBand);
 
-    const rAngle = Math.atan2(Math.sin(this.rivalCar.chassis.getAngle()), Math.cos(this.rivalCar.chassis.getAngle()));
-    this.rivalCar.chassis.applyTorque(-rAngle * 14, true);
+    // Keep rival firmly stabilized on steep slopes
+    const rAngle = Math.atan2(
+      Math.sin(this.rivalCar.chassis.getAngle()),
+      Math.cos(this.rivalCar.chassis.getAngle())
+    );
+    this.rivalCar.chassis.applyTorque(-rAngle * 24, true);
   }
 
   private updateParticles(dt: number) {
@@ -916,24 +926,24 @@ export class GameEngine {
       car.rig.chassisGroup.rotation.z = cAng;
 
       const fwPos = car.frontWheel.getPosition();
-      car.rig.frontWheel.position.x = fwPos.x;
-      car.rig.frontWheel.position.y = fwPos.y;
-      car.rig.frontWheel.rotation.z = car.frontWheel.getAngle();
+      car.rig.frontWheelGroup.position.x = fwPos.x;
+      car.rig.frontWheelGroup.position.y = fwPos.y;
+      car.rig.frontWheelGroup.rotation.z = car.frontWheel.getAngle();
 
       const rwPos = car.rearWheel.getPosition();
-      car.rig.rearWheel.position.x = rwPos.x;
-      car.rig.rearWheel.position.y = rwPos.y;
-      car.rig.rearWheel.rotation.z = car.rearWheel.getAngle();
+      car.rig.rearWheelGroup.position.x = rwPos.x;
+      car.rig.rearWheelGroup.position.y = rwPos.y;
+      car.rig.rearWheelGroup.rotation.z = car.rearWheel.getAngle();
 
-      this.syncStrut(car.rig.frontStrut, car.chassis, car.rig.frontMountLocal, car.frontWheel, zOffset + 0.36);
-      this.syncStrut(car.rig.rearStrut, car.chassis, car.rig.rearMountLocal, car.rearWheel, zOffset + 0.36);
+      this.syncStrut(car.rig.frontStrut, car.chassis, car.rig.frontMountLocal, car.frontWheel, zOffset + 0.52);
+      this.syncStrut(car.rig.rearStrut, car.chassis, car.rig.rearMountLocal, car.rearWheel, zOffset + 0.52);
 
       const vel = car.chassis.getLinearVelocity();
       car.rig.driverHead.rotation.z = Math.max(-0.42, Math.min(0.42, -vel.x * 0.014 + vel.y * 0.018));
     };
 
     syncCar(this.playerCar, 0);
-    syncCar(this.rivalCar, -1.15);
+    syncCar(this.rivalCar, -1.85);
 
     for (const item of this.pickups) {
       if (!item.data.collected) {
@@ -942,7 +952,6 @@ export class GameEngine {
       }
     }
 
-    // Aspect-aware camera so portrait phones NEVER clip the car on the left!
     const pPos = this.playerCar.chassis.getPosition();
     const pVel = this.playerCar.chassis.getLinearVelocity();
     const speed = Math.hypot(pVel.x, pVel.y);
@@ -951,7 +960,7 @@ export class GameEngine {
 
     const baseZ = isPortrait ? 16.5 / Math.max(0.56, aspect * 0.96) : 16.5;
     const lookAhead = isPortrait
-      ? 1.3 + Math.min(2.6, Math.max(0, pVel.x) * 0.12)
+      ? 1.2 + Math.min(2.6, Math.max(0, pVel.x) * 0.12)
       : 3.2 + Math.min(4.0, Math.max(0, pVel.x) * 0.2);
 
     const targetX = pPos.x + lookAhead;

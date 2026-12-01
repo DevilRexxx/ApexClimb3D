@@ -51,18 +51,26 @@ function DialGauge({
   return (
     <div className="hcr-dial">
       <svg viewBox="0 0 80 80" className="dial-svg">
-        <circle cx="40" cy="40" r="34" fill="#0f172a" stroke="#475569" strokeWidth="4" />
+        <circle cx="40" cy="40" r="35" fill="#0f172a" stroke="#64748b" strokeWidth="4" />
         <path
           d="M 16 56 A 28 28 0 1 1 64 56"
           fill="none"
-          stroke="rgba(255,255,255,0.14)"
+          stroke="rgba(255,255,255,0.16)"
+          strokeWidth="6"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 52 15 A 28 28 0 0 1 64 56"
+          fill="none"
+          stroke={color}
+          strokeOpacity="0.65"
           strokeWidth="6"
           strokeLinecap="round"
         />
         <g transform={`rotate(${angleDeg} 40 40)`}>
-          <line x1="40" y1="42" x2="40" y2="15" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="40" y1="42" x2="40" y2="14" stroke={color} strokeWidth="3.8" strokeLinecap="round" />
         </g>
-        <circle cx="40" cy="40" r="5" fill="#e2e8f0" />
+        <circle cx="40" cy="40" r="5" fill="#f8fafc" />
       </svg>
       <span className="dial-label">{label}</span>
     </div>
@@ -237,11 +245,13 @@ export function RaceScreen({
               {gap >= 0 ? `+${gap}m LEAD` : `${gap}m RIVAL`}
             </span>
           </div>
-          <div className="progress-rail">
-            <div className="progress-fill" style={{ width: `${playerPct}%` }} />
-            <div className="rival-marker" style={{ left: `${rivalPct}%` }} title="AI Rival" />
-            <div className="player-marker" style={{ left: `${playerPct}%` }} title="You" />
-            <Flag size={12} className="finish-flag-icon" />
+          <div className="progress-rail-wrap">
+            <div className="progress-rail">
+              <div className="progress-fill" style={{ width: `${playerPct}%` }} />
+              <div className="rival-marker" style={{ left: `${rivalPct}%` }} title="AI Rival" />
+              <div className="player-marker" style={{ left: `${playerPct}%` }} title="You" />
+            </div>
+            <Flag size={13} className="finish-flag-icon" />
           </div>
         </div>
       </div>
